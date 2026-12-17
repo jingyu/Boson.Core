@@ -23,6 +23,7 @@
 package io.bosonnetwork.identifier;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -33,6 +34,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import org.jspecify.annotations.Nullable;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -40,8 +42,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.JsonProcessingException;
-
-import org.jspecify.annotations.Nullable;
 
 import io.bosonnetwork.Id;
 import io.bosonnetwork.Identity;
@@ -312,7 +312,11 @@ public class Card {
 			return false;
 
 		// Verify signature over the signing data using the DID's public key
-		return Signature.verify(getSignData(), signature, id.toSignatureKey());
+		if (Signature.verify(getSignData(), signature, id.toSignatureKey()))
+			return true;
+
+		// TO BE REMOVED: fallback to legacy CBOR signature
+		return Signature.verify(getCborSignData(), signature, id.toSignatureKey());
 	}
 
 	/**
@@ -328,13 +332,28 @@ public class Card {
 	/**
 	 * Returns the byte array over which the signature is computed.
 	 * <p>
-	 * If this Card is already signed (signature presents), returns the unsigned form
-	 * of this Card for signature verification (signature and timestamp omitted).
+	 * If this Card is already signed (signature is present), returns the unsigned form
+	 * of this Card for signature verification (signature omitted).
 	 * Otherwise, returns the serialized form of this Card.
+	 * <p>
+	 * The returned byte array is the UTF-8 encoding of the card's JSON representation.
+	 * JSON is used for signing because different CBOR implementations may encode equivalent
+	 * card data into different byte arrays (for example, Jackson produces indefinite-length
+	 * maps, whereas Serde produces definite-length maps).
 	 *
 	 * @return byte array representing the signing data
 	 */
 	protected byte[] getSignData() {
+		if (signature != null) // already signed
+			// Rebuild the bytes that were signed: {id, c, s, sat} (signature omitted).
+			// signedAt is part of the signed data so that the signing timestamp is authenticated.
+			return new Card(this, null).toString().getBytes(StandardCharsets.UTF_8);
+		else // unsigned
+			return toString().getBytes(StandardCharsets.UTF_8);
+	}
+
+	// TO BE REMOVED: fallback for verifying legacy CBOR signatures
+	private byte[] getCborSignData() {
 		if (signature != null) // already signed
 			// Rebuild the bytes that were signed: {id, c, s, sat} (signature omitted).
 			// signedAt is part of the signed data so that the signing timestamp is authenticated.

@@ -95,6 +95,7 @@ public class UserProfile {
 	 * @param card the card to extract profile information from; must not be null
 	 * @return a new user profile instance
 	 * @throws NullPointerException if card is null
+	 * @throws IllegalArgumentException if any profile claim has an invalid value
 	 */
 	public static UserProfile fromCard(Card card) {
 		Objects.requireNonNull(card);
@@ -110,28 +111,46 @@ public class UserProfile {
 		Credential profile = card.getCredential(DEFAULT_PROFILE_CREDENTIAL_ID).orElse(null);
 		if (profile != null && profile.getTypes().contains(DEFAULT_PROFILE_CREDENTIAL_TYPE)) {
 			Map<String, Object> claims = profile.getSubject().getClaims();
-			name = (String) claims.get(NAME);
-			avatar = (String) claims.get(AVATAR);
-			bio = (String) claims.get(BIO);
-
-			Object value = claims.get(HOME_NODE);
-			if (value != null) {
-				try {
-					homeNode = Id.of((String) value);
-				} catch (Exception ignored) {
-				}
-			}
-			value = claims.get(MESSAGING_HOME_PEER);
-			if (value != null) {
-				try {
-					messagingHomePeer = Id.of((String) value);
-				} catch (Exception ignored) {
-				}
-			}
+			name = parseStringClaim(claims, NAME);
+			avatar = parseStringClaim(claims, AVATAR);
+			bio = parseStringClaim(claims, BIO);
+			homeNode = parseIdClaim(claims, HOME_NODE);
+			messagingHomePeer = parseIdClaim(claims, MESSAGING_HOME_PEER);
 			channel = KIND_CHANNEL.equals(claims.get(KIND));
 		}
 
 		return new UserProfile(id, name, avatar, bio, homeNode, messagingHomePeer, channel, card);
+	}
+
+	private static @Nullable String parseStringClaim(Map<String, Object> claims, String key) {
+		Object value = claims.get(key);
+		if (value == null)
+			return null;
+		if (value instanceof String s)
+			return s;
+
+		throw new IllegalArgumentException("Invalid user profile: " + key + " must be a string");
+	}
+
+	private static @Nullable Id parseIdClaim(Map<String, Object> claims, String key) {
+		Object value = claims.get(key);
+		if (value == null)
+			return null;
+
+		// The ID claim is canonically a string, but legacy/manual cards may carry an Id or 32-byte array.
+		if (value instanceof Id i)
+			return i;
+
+		try {
+			if (value instanceof byte[] ba)
+				return Id.of(ba);
+			if (value instanceof String s)
+				return Id.of(s);
+		} catch (Exception e) {
+			throw new IllegalArgumentException("Invalid user profile: invalid " + key, e);
+		}
+
+		throw new IllegalArgumentException("Invalid user profile: invalid " + key);
 	}
 
 	/**

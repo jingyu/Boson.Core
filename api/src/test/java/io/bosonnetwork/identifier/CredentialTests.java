@@ -22,13 +22,18 @@
 
 package io.bosonnetwork.identifier;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +42,8 @@ import io.bosonnetwork.ExpiredException;
 import io.bosonnetwork.Id;
 import io.bosonnetwork.InvalidSignatureException;
 import io.bosonnetwork.crypto.CryptoIdentity;
+import io.bosonnetwork.crypto.Signature;
+import io.bosonnetwork.json.internal.DateFormat;
 import io.bosonnetwork.utils.Hex;
 
 public class CredentialTests {
@@ -71,11 +78,13 @@ public class CredentialTests {
 		var cred2 = Credential.parse(json);
 		assertEquals(cred, cred2);
 		assertEquals(cred.toString(), cred2.toString());
+		assertTrue(cred2.isGenuine());
 
 		var bytes = cred.toBytes();
 		var cred3 = Credential.parse(bytes);
 		assertEquals(cred, cred3);
 		assertEquals(cred.toString(), cred3.toString());
+		assertTrue(cred3.isGenuine());
 	}
 
 	@Test
@@ -125,11 +134,13 @@ public class CredentialTests {
 		var cred2 = Credential.parse(json);
 		assertEquals(cred, cred2);
 		assertEquals(cred.toString(), cred2.toString());
+		assertTrue(cred2.isGenuine());
 
 		var bytes = cred.toBytes();
 		var cred3 = Credential.parse(bytes);
 		assertEquals(cred, cred3);
 		assertEquals(cred.toString(), cred3.toString());
+		assertTrue(cred3.isGenuine());
 	}
 
 	@Test
@@ -165,11 +176,13 @@ public class CredentialTests {
 		var cred2 = Credential.parse(json);
 		assertEquals(cred, cred2);
 		assertEquals(cred.toString(), cred2.toString());
+		assertTrue(cred2.isGenuine());
 
 		var bytes = cred.toBytes();
 		var cred3 = Credential.parse(bytes);
 		assertEquals(cred, cred3);
 		assertEquals(cred.toString(), cred3.toString());
+		assertTrue(cred3.isGenuine());
 	}
 
 	@Test
@@ -202,11 +215,13 @@ public class CredentialTests {
 		var cred2 = Credential.parse(json);
 		assertEquals(cred, cred2);
 		assertEquals(cred.toString(), cred2.toString());
+		assertTrue(cred2.isGenuine());
 
 		var bytes = cred.toBytes();
 		var cred3 = Credential.parse(bytes);
 		assertEquals(cred, cred3);
 		assertEquals(cred.toString(), cred3.toString());
+		assertTrue(cred3.isGenuine());
 	}
 
 	@Test
@@ -256,5 +271,62 @@ public class CredentialTests {
 		var missingClaim = assertThrows(IllegalStateException.class,
 				() -> new CredentialBuilder(identity).id("profile").build());
 		assertEquals("Credential builder is invalid: Credential claims must be set and non-empty", missingClaim.getMessage());
+	}
+
+	@Test
+	void signDataUsesUtf8JsonAndLegacyCborFallbackWorks() {
+		var issuer = new CryptoIdentity();
+		var cred = new CredentialBuilder(issuer)
+				.id("profile")
+				.type("BosonProfile")
+				.claim("name", "Alice")
+				.build();
+
+		byte[] signData = cred.getSignData();
+		assertEquals('{', signData[0]);
+		assertArrayEquals(new Credential(cred, null).toString().getBytes(StandardCharsets.UTF_8), signData);
+		assertTrue(Signature.verify(signData, cred.getSignature(), issuer.getId().toSignatureKey()));
+		assertFalse(Signature.verify(new Credential(cred, null).toBytes(), cred.getSignature(), issuer.getId().toSignatureKey()));
+
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+		Credential unsigned = new Credential("profile", List.of("BosonProfile"), null, null,
+				issuer.getId(), null, null, null, Map.of("name", "Legacy Alice"), signedAt, null);
+		Credential legacy = new Credential(unsigned, issuer.sign(unsigned.toBytes()));
+
+		assertFalse(Signature.verify(legacy.getSignData(), legacy.getSignature(), issuer.getId().toSignatureKey()));
+		assertTrue(legacy.isGenuine());
+		assertDoesNotThrow(legacy::validate);
+		assertTrue(Credential.parse(legacy.toBytes()).isGenuine());
+		assertTrue(Credential.parse(legacy.toString()).isGenuine());
+	}
+
+	@Test
+	void typedClaimsNormalizeAndBinarySurvivesRoundTrip() throws Exception {
+		var issuer = new CryptoIdentity();
+		var nodeId = Id.random();
+		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
+		var ip = InetAddress.getByName("198.51.100.7");
+		var raw = new byte[] {10, 20, 30, 40, 50};
+
+		var cred = new CredentialBuilder(issuer)
+				.id("profile")
+				.type("BosonProfile")
+				.claim("homeNode", nodeId)
+				.claim("updatedAt", when)
+				.claim("ip", ip)
+				.claim("raw", raw)
+				.build();
+
+		assertEquals(nodeId.toBase58String(), cred.getSubject().getClaim("homeNode"));
+		assertEquals(DateFormat.getDefault().format(when), cred.getSubject().getClaim("updatedAt"));
+		assertEquals(ip.getHostAddress(), cred.getSubject().getClaim("ip"));
+		assertArrayEquals(raw, cred.getSubject().getClaim("raw"));
+
+		var fromCbor = Credential.parse(cred.toBytes());
+		assertTrue(fromCbor.isGenuine());
+		assertArrayEquals(raw, fromCbor.getSubject().getClaim("raw"));
+
+		var fromJson = Credential.parse(cred.toString());
+		assertTrue(fromJson.isGenuine());
 	}
 }

@@ -272,11 +272,11 @@ public class VerifiablePresentation extends W3CDIDFormat {
 	 * @return true if the holder proof and all embedded credential signatures verify; false otherwise
 	 */
 	public boolean isGenuine() {
-		if (proof == null)
+		if (proof == null || !proof.isValidFor(holder))
 			return false;
 
 		try {
-			if (!proof.verify(holder, getSignData()))
+			if (!toVouch().isEnvelopeGenuine())
 				return false;
 		} catch (RuntimeException e) {
 			// Malformed id makes sign-data reconstruction throw; treat as not genuine.

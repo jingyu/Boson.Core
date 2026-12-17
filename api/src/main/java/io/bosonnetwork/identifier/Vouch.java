@@ -23,6 +23,7 @@
 package io.bosonnetwork.identifier;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -303,27 +304,51 @@ public class Vouch {
 	 *         {@code false} otherwise
 	 */
 	public boolean isGenuine() {
-		// Signature must be present and of correct length
-		if (signature == null || signature.length != Signature.BYTES)
-			return false;
-
-		// Verify the holder's signature against the sign data and holder's public key
-		if (!Signature.verify(getSignData(), signature, holder.toSignatureKey()))
+		if (!isEnvelopeGenuine())
 			return false;
 
 		// The envelope is authentic; now require every embedded credential to be genuine too.
 		return credentials.stream().allMatch(Credential::isGenuine);
 	}
 
+	boolean isEnvelopeGenuine() {
+		// Signature must be present and of correct length
+		if (signature == null || signature.length != Signature.BYTES)
+			return false;
+
+		// Verify the holder's signature against the sign data and holder's public key
+		if (Signature.verify(getSignData(), signature, holder.toSignatureKey()))
+			return true;
+
+		// TO BE REMOVED: fallback to legacy CBOR signature
+		return Signature.verify(getCborSignData(), signature, holder.toSignatureKey());
+	}
+
 	/**
 	 * Generates the data to be signed (or verified) for this presentation.
 	 * <p>
-	 * If this instance is already signed, returns the CBOR encoding of the presentation with {@code signature} and {@code signedAt} set to {@code null},
-	 * otherwise returns the CBOR encoding of this instance.
+	 * If this instance is already signed, returns the unsigned form of this presentation
+	 * for signature verification (signature omitted). Otherwise, returns the serialized form
+	 * of this presentation.
+	 * <p>
+	 * The returned byte array is the UTF-8 encoding of the presentation's JSON representation.
+	 * JSON is used for signing because different CBOR implementations may encode equivalent
+	 * presentation data into different byte arrays (for example, Jackson produces indefinite-length
+	 * maps, whereas Serde produces definite-length maps).
 	 *
 	 * @return the byte array to be signed or verified
 	 */
 	protected byte[] getSignData() {
+		if (signature != null) // already signed
+			// Rebuild the bytes that were signed: everything except the signature itself.
+			// signedAt is part of the signed data so that the signing timestamp is authenticated.
+			return new Vouch(this, null).toString().getBytes(StandardCharsets.UTF_8);
+		else // unsigned
+			return toString().getBytes(StandardCharsets.UTF_8);
+	}
+
+	// TO BE REMOVED: fallback for verifying legacy CBOR signatures
+	private byte[] getCborSignData() {
 		if (signature != null) // already signed
 			// Rebuild the bytes that were signed: everything except the signature itself.
 			// signedAt is part of the signed data so that the signing timestamp is authenticated.

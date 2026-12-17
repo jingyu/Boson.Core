@@ -321,4 +321,23 @@ public class VerifiablePresentationTests {
 		assertTrue(vp.isGenuine());
 		assertTrue(vp.getCredentials().get(0).isGenuine());
 	}
+
+	@Test
+	void legacyCborSignedVouchVerifiesAsVerifiablePresentation() {
+		var holder = new CryptoIdentity();
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+
+		Credential unsignedCred = new Credential("profile", List.of("BosonProfile"), null, null,
+				holder.getId(), null, null, null, Map.of("name", "Legacy Bob"), signedAt, null);
+		Credential legacyCred = new Credential(unsignedCred, holder.sign(unsignedCred.toBytes()));
+
+		Vouch unsignedVouch = new Vouch("vp", List.of("TestPresentation"), holder.getId(), List.of(legacyCred), signedAt);
+		Vouch legacyVouch = new Vouch(unsignedVouch, holder.sign(unsignedVouch.toBytes()));
+
+		var vp = VerifiablePresentation.fromVouch(legacyVouch, null);
+		assertTrue(vp.isGenuine());
+		assertDoesNotThrow(vp::validate);
+		assertTrue(VerifiablePresentation.parse(vp.toString()).isGenuine());
+		assertTrue(VerifiablePresentation.parse(vp.toBytes()).isGenuine());
+	}
 }

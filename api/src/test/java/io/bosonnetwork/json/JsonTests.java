@@ -11,6 +11,8 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.TimeZone;
@@ -375,5 +377,24 @@ public class JsonTests {
 		assertEquals("{\"foo\":1,\"bar\":\"bar\"}", json);
 		json = DatabindCodec.mapper().writeValueAsString(fooBarWithAnnotation);
 		assertEquals("{\"foo\":1,\"bar\":\"bar\"}", json);
+	}
+
+	@Test
+	void dateFormatIsLocaleIndependent() throws Exception {
+		Locale original = Locale.getDefault();
+		try {
+			Date date = new Date(1_739_645_781_000L);
+			for (Locale locale : List.of(
+					Locale.US,
+					Locale.forLanguageTag("ar-EG-u-nu-arab"),
+					Locale.forLanguageTag("th-TH-u-ca-buddhist"))) {
+				Locale.setDefault(locale);
+				assertEquals("2025-02-15T18:56:21Z", DateFormat.getDefault().format(date));
+				assertEquals(date, DateFormat.getDefault().parse("2025-02-15T18:56:21Z"));
+				assertEquals(new Date(1_739_645_781_892L), DateFormat.getFailback().parse("2025-02-15T18:56:21.892Z"));
+			}
+		} finally {
+			Locale.setDefault(original);
+		}
 	}
 }

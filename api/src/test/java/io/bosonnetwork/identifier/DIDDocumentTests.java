@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -437,5 +438,53 @@ public class DIDDocumentTests {
 
 		assertNotEquals(doc, noContexts);
 		assertNotEquals(doc, noCredentials);
+	}
+
+	@Test
+	void legacyCborSignedCardVerifiesAsDidDocument() {
+		var identity = new CryptoIdentity();
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+
+		Credential unsignedCred = new Credential("profile", List.of("BosonProfile"), null, null,
+				identity.getId(), null, null, null, Map.of("name", "Legacy Bob"), signedAt, null);
+		Credential legacyCred = new Credential(unsignedCred, identity.sign(unsignedCred.toBytes()));
+
+		Card unsignedCard = new Card(identity.getId(), List.of(legacyCred),
+				List.of(new Card.Service("homeNode", "BosonHomeNode", Id.random().toString(), null)), signedAt);
+		Card legacyCard = new Card(unsignedCard, identity.sign(unsignedCard.toBytes()));
+
+		var doc = DIDDocument.fromCard(legacyCard);
+		assertTrue(doc.isGenuine());
+		assertDoesNotThrow(doc::validate);
+		assertTrue(doc.getCredential("profile").orElseThrow().isGenuine());
+
+		var parsedJson = DIDDocument.parse(doc.toString());
+		assertTrue(parsedJson.isGenuine());
+		assertTrue(parsedJson.getCredential("profile").orElseThrow().isGenuine());
+
+		var parsedCbor = DIDDocument.parse(doc.toBytes());
+		assertTrue(parsedCbor.isGenuine());
+		assertTrue(parsedCbor.getCredential("profile").orElseThrow().isGenuine());
+	}
+
+	@Test
+	void typedServicePropertiesNormalizeForRoundTrip() throws Exception {
+		var identity = new CryptoIdentity();
+		var peerId = Id.random();
+		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
+		var ip = InetAddress.getByName("192.0.2.42");
+
+		var doc = new DIDDocumentBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", Map.of(
+						"peerId", peerId,
+						"when", when,
+						"addr", ip))
+				.build();
+
+		assertTrue(doc.isGenuine());
+		assertTrue(DIDDocument.parse(doc.toString()).isGenuine());
+		assertTrue(DIDDocument.parse(doc.toBytes()).isGenuine());
+		assertTrue(Card.parse(doc.toCard().toBytes()).isGenuine());
+		assertTrue(Card.parse(doc.toCard().toString()).isGenuine());
 	}
 }

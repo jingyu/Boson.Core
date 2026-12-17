@@ -539,10 +539,14 @@ public class DIDDocument extends W3CDIDFormat {
 	 * @return true if the proof is valid, false otherwise
 	 */
 	public boolean isGenuine() {
-		if (proof == null)
+		if (proof == null || !proof.isValidFor(id))
 			return false;
 
-		return proof.verify(id, getSignData());
+		try {
+			return toCard().isGenuine();
+		} catch (RuntimeException e) {
+			return false;
+		}
 	}
 
 	/**

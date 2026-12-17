@@ -22,22 +22,30 @@
 
 package io.bosonnetwork.identifier;
 
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+import io.bosonnetwork.Id;
+import io.bosonnetwork.InvalidSignatureException;
+import io.bosonnetwork.crypto.CryptoIdentity;
+import io.bosonnetwork.crypto.Signature;
+import io.bosonnetwork.json.internal.DateFormat;
+import io.bosonnetwork.utils.Hex;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.util.Date;
-import java.util.Optional;
-
-import org.junit.jupiter.api.Test;
-
-import io.bosonnetwork.Id;
-import io.bosonnetwork.InvalidSignatureException;
-import io.bosonnetwork.crypto.CryptoIdentity;
-import io.bosonnetwork.utils.Hex;
 
 public class CardTests {
 	@Test
@@ -77,11 +85,13 @@ public class CardTests {
 		var card2 = Card.parse(json);
 		assertEquals(card, card2);
 		assertEquals(card.toString(), card2.toString());
+		assertTrue(card2.isGenuine());
 
 		var bytes = card.toBytes();
 		var card3 = Card.parse(bytes);
 		assertEquals(card, card3);
 		assertEquals(card.toString(), card3.toString());
+		assertTrue(card3.isGenuine());
 	}
 
 	@Test
@@ -156,11 +166,13 @@ public class CardTests {
 		var card2 = Card.parse(json);
 		assertEquals(card, card2);
 		assertEquals(card.toString(), card2.toString());
+		assertTrue(card2.isGenuine());
 
 		var bytes = card.toBytes();
 		var card3 = Card.parse(bytes);
 		assertEquals(card, card3);
 		assertEquals(card.toString(), card3.toString());
+		assertTrue(card3.isGenuine());
 	}
 
 	@Test
@@ -247,5 +259,128 @@ public class CardTests {
 		var tamperedCard = Card.parse(tampered);
 		assertFalse(tamperedCard.isGenuine());
 		assertThrows(InvalidSignatureException.class, tamperedCard::validate);
+	}
+
+	@Test
+	void signDataUsesUtf8JsonAndLegacyCborFallbackWorks() {
+		var identity = new CryptoIdentity();
+		var card = new CardBuilder(identity)
+				.addCredential("profile", "BosonProfile", "name", "Alice")
+				.addService("homeNode", "BosonHomeNode", Id.random().toString())
+				.build();
+
+		byte[] signData = card.getSignData();
+		assertEquals('{', signData[0]);
+		assertArrayEquals(new Card(card, null).toString().getBytes(StandardCharsets.UTF_8), signData);
+		assertTrue(Signature.verify(signData, card.getSignature(), identity.getId().toSignatureKey()));
+		assertFalse(Signature.verify(new Card(card, null).toBytes(), card.getSignature(), identity.getId().toSignatureKey()));
+
+		// Legacy CBOR-signed Credential inside a legacy CBOR-signed Card
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+		Credential unsignedCred = new Credential("profile", List.of("BosonProfile"), null, null,
+				identity.getId(), null, null, null, Map.of("name", "Legacy Alice"), signedAt, null);
+		Credential legacyCred = new Credential(unsignedCred, identity.sign(unsignedCred.toBytes()));
+
+		Card unsignedCard = new Card(identity.getId(), List.of(legacyCred),
+				List.of(new Card.Service("homeNode", "BosonHomeNode", Id.random().toString(), null)), signedAt);
+		Card legacyCard = new Card(unsignedCard, identity.sign(unsignedCard.toBytes()));
+
+		assertFalse(Signature.verify(legacyCard.getSignData(), legacyCard.getSignature(), identity.getId().toSignatureKey()));
+		assertTrue(legacyCard.isGenuine());
+		assertDoesNotThrow(legacyCard::validate);
+		assertTrue(legacyCard.getCredential("profile").orElseThrow().isGenuine());
+
+		var fromCbor = Card.parse(legacyCard.toBytes());
+		assertTrue(fromCbor.isGenuine());
+		assertTrue(fromCbor.getCredential("profile").orElseThrow().isGenuine());
+
+		var fromJson = Card.parse(legacyCard.toString());
+		assertTrue(fromJson.isGenuine());
+		assertTrue(fromJson.getCredential("profile").orElseThrow().isGenuine());
+	}
+
+	@Test
+	void typedClaimsAndServicePropertiesNormalizeForRoundTrip() throws Exception {
+		var identity = new CryptoIdentity();
+		var nodeId = Id.random();
+		var peerId = Id.random();
+		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
+		var ip = InetAddress.getByName("203.0.113.10");
+		var raw = new byte[] {1, 2, 3, 4, 5, 6, 7, 8};
+
+		var card = new CardBuilder(identity)
+				.addCredential("profile", "BosonProfile", Map.of(
+						"homeNode", nodeId,
+						"updatedAt", when,
+						"ip", ip,
+						"nested", Map.of("peer", peerId, "dates", List.of(when)),
+						"raw", raw))
+				.addService("svc", "TestService", "https://example.com", Map.of(
+						"peerId", peerId,
+						"since", when,
+						"addr", ip,
+						"token", raw))
+				.build();
+
+		assertTrue(card.isGenuine());
+		var cred = card.getCredential("profile").orElseThrow();
+		assertEquals(nodeId.toBase58String(), cred.getSubject().getClaim("homeNode"));
+		assertEquals(DateFormat.getDefault().format(when), cred.getSubject().getClaim("updatedAt"));
+		assertEquals(ip.getHostAddress(), cred.getSubject().getClaim("ip"));
+		assertArrayEquals(raw, cred.getSubject().getClaim("raw"));
+
+		var svc = card.getService("svc").orElseThrow();
+		assertEquals(peerId.toBase58String(), svc.getProperty("peerId"));
+		assertEquals(DateFormat.getDefault().format(when), svc.getProperty("since"));
+		assertEquals(ip.getHostAddress(), svc.getProperty("addr"));
+		assertArrayEquals(raw, svc.getProperty("token"));
+
+		var fromCbor = Card.parse(card.toBytes());
+		assertTrue(fromCbor.isGenuine());
+		assertTrue(fromCbor.getCredential("profile").orElseThrow().isGenuine());
+		assertArrayEquals(raw, fromCbor.getCredential("profile").orElseThrow().getSubject().getClaim("raw"));
+
+		var fromJson = Card.parse(card.toString());
+		assertTrue(fromJson.isGenuine());
+		assertTrue(fromJson.getCredential("profile").orElseThrow().isGenuine());
+	}
+
+	@Test
+	void signingAndVerificationAreLocaleIndependent() {
+		Locale original = Locale.getDefault();
+		try {
+			var identity = new CryptoIdentity();
+			var when = new Date((System.currentTimeMillis() / 1000) * 1000);
+
+			for (Locale nonWestern : List.of(
+					Locale.forLanguageTag("ar-EG-u-nu-arab"),
+					Locale.forLanguageTag("th-TH-u-ca-buddhist"))) {
+				Locale.setDefault(nonWestern);
+				var card = new CardBuilder(identity)
+						.addCredential("profile", "BosonProfile", Map.of("name", "Alice", "when", when))
+						.build();
+				assertTrue(card.isGenuine());
+				byte[] cbor = card.toBytes();
+				String json = card.toString();
+
+				Locale.setDefault(Locale.US);
+				assertTrue(Card.parse(cbor).isGenuine());
+				assertTrue(Card.parse(json).isGenuine());
+				assertTrue(Card.parse(cbor).getCredential("profile").orElseThrow().isGenuine());
+				assertTrue(Card.parse(json).getCredential("profile").orElseThrow().isGenuine());
+
+				var usCard = new CardBuilder(identity)
+						.addCredential("profile", "BosonProfile", Map.of("name", "Bob", "when", when))
+						.build();
+				byte[] usCbor = usCard.toBytes();
+				String usJson = usCard.toString();
+
+				Locale.setDefault(nonWestern);
+				assertTrue(Card.parse(usCbor).isGenuine());
+				assertTrue(Card.parse(usJson).isGenuine());
+			}
+		} finally {
+			Locale.setDefault(original);
+		}
 	}
 }

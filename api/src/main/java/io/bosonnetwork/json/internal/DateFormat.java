@@ -23,6 +23,7 @@
 package io.bosonnetwork.json.internal;
 
 import java.text.SimpleDateFormat;
+import java.util.Locale;
 import java.util.TimeZone;
 
 /**
@@ -39,12 +40,13 @@ public class DateFormat {
 	/**
 	 * Returns the default date and time format for serializing and deserializing {@link java.util.Date} objects.
 	 * <p>
-	 * This format uses the ISO8601 pattern {@code yyyy-MM-dd'T'HH:mm:ss'Z'} in UTC timezone.
+	 * This format uses the ISO8601 pattern {@code yyyy-MM-dd'T'HH:mm:ss'Z'} in UTC timezone
+	 * with {@link Locale#ROOT} so formatting and parsing never depend on the JVM default locale.
 	 *
 	 * @return the {@code DateFormat} object for ISO8601 date formatting.
 	 */
 	public static java.text.DateFormat getDefault() {
-		SimpleDateFormat dateFormat = new SimpleDateFormat(ISO_8601);
+		SimpleDateFormat dateFormat = new SimpleDateFormat(ISO_8601, Locale.ROOT);
 		dateFormat.setTimeZone(UTC);
 		return dateFormat;
 	}
@@ -52,13 +54,13 @@ public class DateFormat {
 	/**
 	 * Returns a failback date and time format for deserializing {@link java.util.Date} objects.
 	 * <p>
-	 * This format uses the ISO8601 pattern with milliseconds: {@code yyyy-MM-dd'T'HH:mm:ss.SSS'Z'} in UTC timezone.
-	 * Used if parsing with {@link #getDefault()} fails.
+	 * This format uses the ISO8601 pattern with milliseconds: {@code yyyy-MM-dd'T'HH:mm:ss.SSS'Z'} in UTC timezone
+	 * with {@link Locale#ROOT}. Used if parsing with {@link #getDefault()} fails.
 	 *
 	 * @return the {@code DateFormat} object for ISO8601 date formatting with milliseconds.
 	 */
 	public static java.text.DateFormat getFailback() {
-		SimpleDateFormat dateFormat = new SimpleDateFormat(ISO_8601_WITH_MILLISECONDS);
+		SimpleDateFormat dateFormat = new SimpleDateFormat(ISO_8601_WITH_MILLISECONDS, Locale.ROOT);
 		dateFormat.setTimeZone(UTC);
 		return dateFormat;
 	}

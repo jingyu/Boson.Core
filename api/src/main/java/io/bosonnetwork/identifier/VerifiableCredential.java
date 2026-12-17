@@ -344,12 +344,12 @@ public class VerifiableCredential extends W3CDIDFormat {
 	 * @return true if the proof is present and valid, false otherwise
 	 */
 	public boolean isGenuine() {
-		if (proof == null)
+		if (proof == null || !proof.isValidFor(issuer))
 			return false;
 
 		try {
-			// Verify the proof using the issuer's identity and signing data
-			return proof.verify(issuer, getSignData());
+			// Verify the proof using the compact Credential (includes legacy CBOR fallback)
+			return toCredential().isGenuine();
 		} catch (RuntimeException e) {
 			// A malformed id (e.g. a non-DID-URL "id") makes the sign-data reconstruction throw;
 			// treat that as "not genuine" rather than propagating an exception from verification.

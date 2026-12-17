@@ -24,18 +24,21 @@ package io.bosonnetwork.identifier;
 
 import static java.text.Normalizer.Form.NFC;
 
+import java.net.InetAddress;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TimeZone;
 
 import io.bosonnetwork.Id;
 import io.bosonnetwork.Identity;
+import io.bosonnetwork.json.internal.DateFormat;
 
 /**
  * Base class for all Boson identity object builders.
@@ -73,7 +76,7 @@ public abstract class BosonIdentityObjectBuilder<T> {
 	 * @return a new Date with milliseconds trimmed
 	 */
 	protected Date trimMillis(Date date) {
-		Calendar cal = Calendar.getInstance(UTC);
+		Calendar cal = Calendar.getInstance(UTC, Locale.ROOT);
 		cal.setTime(date);
 		cal.set(Calendar.MILLISECOND, 0);
 		return cal.getTime();
@@ -85,47 +88,83 @@ public abstract class BosonIdentityObjectBuilder<T> {
 	 * @return the current UTC Date with zeroed milliseconds
 	 */
 	protected Date now() {
-		Calendar cal = Calendar.getInstance(UTC);
+		Calendar cal = Calendar.getInstance(UTC, Locale.ROOT);
 		cal.set(Calendar.MILLISECOND, 0);
 		return cal.getTime();
 	}
 
 	/**
-	 * Recursively normalizes strings and nested structures using NFC form.
+	 * Normalizes a string using Unicode NFC form.
+	 *
+	 * @param value the string to normalize
+	 * @return the NFC-normalized string
+	 */
+	protected String normalize(String value) {
+		return Normalizer.normalize(value, NFC);
+	}
+
+	/**
+	 * Recursively normalizes a map of string keys to claim or property values.
+	 *
+	 * @param map the map to normalize
+	 * @return a new map with NFC-normalized keys and normalized values
+	 */
+	protected Map<String, Object> normalize(Map<String, Object> map) {
+		Map<String, Object> normalized = new LinkedHashMap<>(map.size());
+		for (Map.Entry<String, Object> entry : map.entrySet())
+			normalized.put(normalize(entry.getKey()), normalize(entry.getValue()));
+
+		return normalized;
+	}
+
+	/**
+	 * Recursively normalizes a claim or service-property value.
 	 * <p>
-	 * Supports {@link String}, {@link Map}, {@link List}, and arrays of objects.
+	 * Normalizes {@link String} values using NFC form, converts untyped Boson/Java
+	 * values ({@link Id}, {@link Date}, {@link InetAddress}) into their canonical
+	 * text representations so JSON signing and CBOR transport stay consistent across
+	 * round-trips, and recursively normalizes {@link Map}, {@link List}, and
+	 * {@code Object[]} containers. Raw {@code byte[]} values are preserved as-is
+	 * (binary in CBOR, URL-safe Base64 without padding in JSON).
 	 *
 	 * @param value the value to normalize
-	 * @param <R> the type of the value
 	 * @return the normalized value
 	 */
-	@SuppressWarnings("unchecked")
-	protected <R> R normalize(R value) {
+	protected Object normalize(Object value) {
 		if (value instanceof String s)
-			return (R) Normalizer.normalize(s, NFC);
+			return Normalizer.normalize(s, NFC);
 
-		if (value instanceof Map) {
-			Map<Object, Object> map = new LinkedHashMap<>();
-			for (Map.Entry<Object, Object> entry : ((Map<Object, Object>) value).entrySet())
+		if (value instanceof Id id)
+			return id.toBase58String();
+
+		if (value instanceof Date date)
+			return DateFormat.getDefault().format(date);
+
+		if (value instanceof InetAddress addr)
+			return addr.getHostAddress();
+
+		if (value instanceof Map<?, ?> rawMap) {
+			Map<Object, Object> map = new LinkedHashMap<>(rawMap.size());
+			for (Map.Entry<?, ?> entry : rawMap.entrySet())
 				map.put(normalize(entry.getKey()), normalize(entry.getValue()));
 
-			return (R) map;
+			return map;
 		}
 
-		if (value instanceof List) {
-			List<Object> list = new ArrayList<>();
-			for (Object o : (List<Object>) value)
+		if (value instanceof List<?> rawList) {
+			List<Object> list = new ArrayList<>(rawList.size());
+			for (Object o : rawList)
 				list.add(normalize(o));
 
-			return (R) list;
+			return list;
 		}
 
-		if (value instanceof Object[]) {
-			Object[] array = new Object[((Object[]) value).length];
+		if (value instanceof Object[] rawArray) {
+			Object[] array = new Object[rawArray.length];
 			for (int i = 0; i < array.length; i++)
-				array[i] = normalize(((Object[]) value)[i]);
+				array[i] = normalize(rawArray[i]);
 
-			return (R) array;
+			return array;
 		}
 
 		return value;

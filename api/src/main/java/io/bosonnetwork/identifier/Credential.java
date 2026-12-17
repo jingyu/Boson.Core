@@ -23,6 +23,7 @@
 package io.bosonnetwork.identifier;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.jspecify.annotations.Nullable;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -39,7 +41,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import org.jspecify.annotations.Nullable;
 
 import io.bosonnetwork.BeforeValidPeriodException;
 import io.bosonnetwork.ExpiredException;
@@ -363,7 +364,11 @@ public class Credential {
 			return false;
 
 		// Verify signature against the sign data and issuer's signature key
-		return Signature.verify(getSignData(), signature, getIssuer().toSignatureKey());
+		if (Signature.verify(getSignData(), signature, getIssuer().toSignatureKey()))
+			return true;
+
+		// TO BE REMOVED: fallback to legacy CBOR signature
+		return Signature.verify(getCborSignData(), signature, getIssuer().toSignatureKey());
 	}
 
 	/**
@@ -389,10 +394,25 @@ public class Credential {
 	 * Gets the byte array of the credential data that is signed.
 	 * If the signature is present, returns the unsigned credential bytes for verification.
 	 * Otherwise, returns the bytes of the current credential.
+	 * <p>
+	 * The returned byte array is the UTF-8 encoding of the credential's JSON representation.
+	 * JSON is used for signing because different CBOR implementations may encode equivalent
+	 * credential data into different byte arrays (for example, Jackson produces indefinite-length
+	 * maps, whereas Serde produces definite-length maps).
 	 *
 	 * @return Byte array of the data to be signed or verified
 	 */
 	protected byte[] getSignData() {
+		if (signature != null) // already signed
+			// Rebuild the bytes that were signed: everything except the signature itself.
+			// signedAt is part of the signed data so that the signing timestamp is authenticated.
+			return new Credential(this, null).toString().getBytes(StandardCharsets.UTF_8);
+		else // unsigned
+			return toString().getBytes(StandardCharsets.UTF_8);
+	}
+
+	// TO BE REMOVED: fallback for verifying legacy CBOR signatures
+	private byte[] getCborSignData() {
 		if (signature != null) // already signed
 			// Rebuild the bytes that were signed: everything except the signature itself.
 			// signedAt is part of the signed data so that the signing timestamp is authenticated.

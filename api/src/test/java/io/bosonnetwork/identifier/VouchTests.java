@@ -1,5 +1,6 @@
 package io.bosonnetwork.identifier;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -7,12 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
 import io.bosonnetwork.InvalidSignatureException;
 import io.bosonnetwork.crypto.CryptoIdentity;
+import io.bosonnetwork.crypto.Signature;
 import io.bosonnetwork.utils.Hex;
 
 public class VouchTests {
@@ -46,11 +51,13 @@ public class VouchTests {
 		var vouch2 = Vouch.parse(json);
 		assertEquals(vouch, vouch2);
 		assertEquals(vouch.toString(), vouch2.toString());
+		assertTrue(vouch2.isGenuine());
 
 		var bytes = vouch.toBytes();
 		var vouch3 = Vouch.parse(bytes);
 		assertEquals(vouch, vouch3);
 		assertEquals(vouch.toString(), vouch3.toString());
+		assertTrue(vouch3.isGenuine());
 	}
 
 	@Test
@@ -111,11 +118,13 @@ public class VouchTests {
 		var vouch2 = Vouch.parse(json);
 		assertEquals(vouch, vouch2);
 		assertEquals(vouch.toString(), vouch2.toString());
+		assertTrue(vouch2.isGenuine());
 
 		var bytes = vouch.toBytes();
 		var vouch3 = Vouch.parse(bytes);
 		assertEquals(vouch, vouch3);
 		assertEquals(vouch.toString(), vouch3.toString());
+		assertTrue(vouch3.isGenuine());
 	}
 
 	@Test
@@ -184,5 +193,35 @@ public class VouchTests {
 		var tamperedVouch = Vouch.parse(tampered);
 		assertFalse(tamperedVouch.isGenuine());
 		assertThrows(InvalidSignatureException.class, tamperedVouch::validate);
+	}
+
+	@Test
+	void signDataUsesUtf8JsonAndLegacyCborFallbackWorks() {
+		var holder = new CryptoIdentity();
+		var vouch = new VouchBuilder(holder)
+				.id("v1")
+				.type("TestVouch")
+				.addCredential("profile", "BosonProfile", "name", "Alice")
+				.build();
+
+		byte[] signData = vouch.getSignData();
+		assertEquals('{', signData[0]);
+		assertArrayEquals(new Vouch(vouch, null).toString().getBytes(StandardCharsets.UTF_8), signData);
+		assertTrue(Signature.verify(signData, vouch.getSignature(), holder.getId().toSignatureKey()));
+		assertFalse(Signature.verify(new Vouch(vouch, null).toBytes(), vouch.getSignature(), holder.getId().toSignatureKey()));
+
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+		Credential unsignedCred = new Credential("profile", List.of("BosonProfile"), null, null,
+				holder.getId(), null, null, null, Map.of("name", "Legacy Alice"), signedAt, null);
+		Credential legacyCred = new Credential(unsignedCred, holder.sign(unsignedCred.toBytes()));
+
+		Vouch unsignedVouch = new Vouch("v1", List.of("TestVouch"), holder.getId(), List.of(legacyCred), signedAt);
+		Vouch legacyVouch = new Vouch(unsignedVouch, holder.sign(unsignedVouch.toBytes()));
+
+		assertFalse(Signature.verify(legacyVouch.getSignData(), legacyVouch.getSignature(), holder.getId().toSignatureKey()));
+		assertTrue(legacyVouch.isGenuine());
+		assertDoesNotThrow(legacyVouch::validate);
+		assertTrue(Vouch.parse(legacyVouch.toBytes()).isGenuine());
+		assertTrue(Vouch.parse(legacyVouch.toString()).isGenuine());
 	}
 }

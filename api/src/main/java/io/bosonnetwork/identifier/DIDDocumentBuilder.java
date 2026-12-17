@@ -397,11 +397,11 @@ public class DIDDocumentBuilder extends BosonIdentityObjectBuilder<DIDDocument> 
 					k.equals("type") || k.equals("serviceEndpoint")))
 				throw new IllegalArgumentException("Service properties must not contain reserved keys: id, type, serviceEndpoint");
 
-			properties = new LinkedHashMap<>(properties);
+			properties = normalize(properties);
 		}
 
 		String canonicalId = idUrl.toString();
-		services.put(canonicalId, new DIDDocument.Service(canonicalId, type, endpoint, properties));
+		services.put(canonicalId, new DIDDocument.Service(canonicalId, normalize(type), normalize(endpoint), properties));
 		return this;
 	}
 

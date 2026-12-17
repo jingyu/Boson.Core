@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -422,5 +423,46 @@ public class VerifiableCredentialTests {
 		var missingClaim = assertThrows(IllegalStateException.class,
 				() -> new VerifiableCredentialBuilder(identity).id("profile").build());
 		assertEquals("VerifiableCredential builder is invalid: Credential must contain at least one claim", missingClaim.getMessage());
+	}
+
+	@Test
+	void legacyCborSignedCredentialVerifiesAsVerifiableCredential() {
+		var issuer = new CryptoIdentity();
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+
+		Credential unsigned = new Credential("profile", List.of("BosonProfile"), null, null,
+				issuer.getId(), null, null, null, Map.of("name", "Legacy Bob"), signedAt, null);
+		Credential legacy = new Credential(unsigned, issuer.sign(unsigned.toBytes()));
+
+		var vc = VerifiableCredential.fromCredential(legacy);
+		assertTrue(vc.isGenuine());
+		assertDoesNotThrow(vc::validate);
+		assertTrue(VerifiableCredential.parse(vc.toString()).isGenuine());
+		assertTrue(VerifiableCredential.parse(vc.toBytes()).isGenuine());
+	}
+
+	@Test
+	void typedClaimsNormalizeForW3cAndCompactRoundTrip() throws Exception {
+		var issuer = new CryptoIdentity();
+		var nodeId = Id.random();
+		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
+		var ip = InetAddress.getByName("198.51.100.88");
+		var raw = new byte[] {7, 8, 9, 10};
+
+		var vc = new VerifiableCredentialBuilder(issuer)
+				.id("profile")
+				.type("BosonProfile")
+				.claim("homeNode", nodeId)
+				.claim("when", when)
+				.claim("ip", ip)
+				.claim("raw", raw)
+				.build();
+
+		assertTrue(vc.isGenuine());
+		assertEquals(nodeId.toBase58String(), vc.getSubject().getClaim("homeNode"));
+		assertTrue(VerifiableCredential.parse(vc.toString()).isGenuine());
+		assertTrue(VerifiableCredential.parse(vc.toBytes()).isGenuine());
+		assertTrue(Credential.parse(vc.toCredential().toBytes()).isGenuine());
+		assertTrue(Credential.parse(vc.toCredential().toString()).isGenuine());
 	}
 }

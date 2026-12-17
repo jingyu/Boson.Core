@@ -174,6 +174,10 @@ public class Proof {
 	 * @return true if the proof is valid and verifies correctly; false otherwise
 	 */
 	protected boolean verify(Id subject, byte[] data) {
+		return isValidFor(subject) && Signature.verify(data, proofValue, subject.toSignatureKey());
+	}
+
+	boolean isValidFor(Id subject) {
 		// Check if the proofValue length matches the expected signature byte size
 		if (proofValue.length != Signature.BYTES)
 			return false;
@@ -185,11 +189,7 @@ public class Proof {
 		try {
 			// Parse the verification method's DID URL and ensure it belongs to the subject
 			DIDURL url = new DIDURL(verificationMethod.getId());
-			if (!Objects.equals(url.getId(), subject))
-				return false;
-
-			// Verify the signature over the data using the subject's signature key
-			return Signature.verify(data, proofValue, subject.toSignatureKey());
+			return Objects.equals(url.getId(), subject);
 		} catch (MalformedURLException e) {
 			// If the verification method ID is malformed, verification fails
 			return false;
