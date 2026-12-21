@@ -227,13 +227,10 @@ public class VerifiablePresentationTests {
 	@Test
 	void modifiedVPTest() {
 		var identity = new CryptoIdentity();
-		var avatar = new byte[128];
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) i;
 
 		var vp = new VerifiablePresentationBuilder(identity)
 				.addCredential("profile", "BosonProfile", List.of("https://example.com/credentials/profile/v1"),
-						"name", "Bob", "avatar", avatar)
+						"name", "Bob", "avatar", "https://example.com/avatar.png")
 				.build();
 
 		assertTrue(vp.isGenuine());
@@ -243,11 +240,9 @@ public class VerifiablePresentationTests {
 		System.out.println(vp.toPrettyString());
 		System.out.println(Hex.encode(vp.toBytes()));
 
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) (i + 1);
-
-		assertFalse(vp.isGenuine());
-		assertThrows(InvalidSignatureException.class, vp::validate);
+		var tampered = VerifiablePresentation.parse(vp.toString().replace("\"Bob\"", "\"Alice\""));
+		assertFalse(tampered.isGenuine());
+		assertThrows(InvalidSignatureException.class, tampered::validate);
 	}
 
 	@Test

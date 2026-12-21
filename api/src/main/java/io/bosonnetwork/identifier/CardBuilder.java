@@ -256,13 +256,14 @@ public class CardBuilder extends BosonIdentityObjectBuilder<Card> {
 			properties = Map.of();
 		} else {
 			// Reject reserved keys in service properties
-			if (properties.keySet().stream().anyMatch(k -> k.equals("id") || k.equals("t") || k.equals("e")))
+			if (properties.keySet().stream().anyMatch(k -> "id".equals(k) || "t".equals(k) || "e".equals(k)))
 				throw new IllegalArgumentException("Service properties must not contain reserved keys: id, t, e");
 
 			properties = normalize(properties);
 		}
 
-		services.put(id, new Card.Service(normalize(id), normalize(type), normalize(endpoint), properties));
+		String normalizedId = normalize(id);
+		services.put(normalizedId, new Card.Service(normalizedId, normalize(type), normalize(endpoint), properties));
 		return this;
 	}
 

@@ -1,5 +1,8 @@
 package io.bosonnetwork;
 
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import io.bosonnetwork.crypto.CryptoIdentity;
@@ -71,36 +74,56 @@ public class UserProfileTests {
 		assertFalse(UserProfile.fromCard(user.getCard()).isChannel());
 	}
 
+	private static Card parseLegacyCborProfileCard(Identity identity, Map<String, Object> rawClaims) throws Exception {
+		Date signedAt = new Date((System.currentTimeMillis() / 1000) * 1000);
+		Map<String, Object> subject = new LinkedHashMap<>(rawClaims);
+
+		Map<String, Object> credMap = new LinkedHashMap<>();
+		credMap.put("id", "profile");
+		credMap.put("t", List.of("BosonProfile"));
+		credMap.put("i", identity.getId());
+		credMap.put("s", subject);
+		credMap.put("sat", signedAt);
+		byte[] credSig = identity.sign(Json.objectMapper().writeValueAsBytes(credMap));
+		credMap.put("sig", credSig);
+
+		Map<String, Object> cardMap = new LinkedHashMap<>();
+		cardMap.put("id", identity.getId());
+		cardMap.put("c", List.of(credMap));
+		cardMap.put("sat", signedAt);
+		byte[] cardSig = identity.sign(Json.objectMapper().writeValueAsBytes(cardMap));
+		cardMap.put("sig", cardSig);
+
+		return Card.parse(Json.cborMapper().writeValueAsBytes(cardMap));
+	}
+
 	@Test
-	void fromCardAcceptsCanonicalIdAndLegacyBinaryClaims() {
+	void fromCardAcceptsCanonicalIdAndLegacyBinaryClaims() throws Exception {
 		Identity identity = new CryptoIdentity();
 		Id homeNode = Id.random();
 		Id messagingPeer = Id.random();
 
-		// Passing Id objects through CardBuilder normalizes them to canonical Base58 strings
-		Card cardWithIds = Card.builder(identity)
+		// Canonical Base58 string claims built via CardBuilder
+		Card cardWithBase58 = Card.builder(identity)
 				.addCredential("profile", "BosonProfile", Map.of(
 						"name", "Alice",
-						"homeNode", homeNode,
-						"messagingHomePeer", messagingPeer))
+						"homeNode", homeNode.toBase58String(),
+						"messagingHomePeer", messagingPeer.toBase58String()))
 				.build();
 
-		for (Card candidate : new Card[] {cardWithIds, Card.parse(cardWithIds.toBytes()), Card.parse(cardWithIds.toString())}) {
+		for (Card candidate : new Card[] {cardWithBase58, Card.parse(cardWithBase58.toBytes()), Card.parse(cardWithBase58.toString())}) {
 			assertTrue(candidate.isGenuine());
 			UserProfile parsed = UserProfile.fromCard(candidate);
 			assertEquals(homeNode, parsed.getHomeNode().orElseThrow());
 			assertEquals(messagingPeer, parsed.getMessagingHomePeer().orElseThrow());
 		}
 
-		// Legacy CBOR cards with 32-byte binary ID claims
-		Card cardWithBytes = Card.builder(identity)
-				.addCredential("profile", "BosonProfile", Map.of(
-						"name", "Bob",
-						"homeNode", homeNode.getBytes(),
-						"messagingHomePeer", messagingPeer.getBytes()))
-				.build();
-
-		Card parsedCbor = Card.parse(cardWithBytes.toBytes());
+		// Legacy CBOR cards carrying 32-byte binary ID claims still parse and verify
+		Map<String, Object> binaryClaims = new LinkedHashMap<>();
+		binaryClaims.put("name", "Bob");
+		binaryClaims.put("homeNode", homeNode.getBytes());
+		binaryClaims.put("messagingHomePeer", messagingPeer.getBytes());
+		Card parsedCbor = parseLegacyCborProfileCard(identity, binaryClaims);
 		assertTrue(parsedCbor.isGenuine());
 		UserProfile parsedBinary = UserProfile.fromCard(parsedCbor);
 		assertEquals(homeNode, parsedBinary.getHomeNode().orElseThrow());
@@ -119,7 +142,7 @@ public class UserProfileTests {
 	}
 
 	@Test
-	void fromCardRejectsInvalidProfileClaimsWithCause() {
+	void fromCardRejectsInvalidProfileClaimsWithCause() throws Exception {
 		Identity identity = new CryptoIdentity();
 
 		Card badHomeNodeString = Card.builder(identity)
@@ -128,9 +151,7 @@ public class UserProfileTests {
 		IllegalArgumentException ex1 = assertThrows(IllegalArgumentException.class, () -> UserProfile.fromCard(badHomeNodeString));
 		assertNotNull(ex1.getCause());
 
-		Card badHomeNodeBytes = Card.builder(identity)
-				.addCredential("profile", "BosonProfile", "homeNode", new byte[16])
-				.build();
+		Card badHomeNodeBytes = parseLegacyCborProfileCard(identity, Map.of("homeNode", new byte[16]));
 		IllegalArgumentException ex2 = assertThrows(IllegalArgumentException.class, () -> UserProfile.fromCard(badHomeNodeBytes));
 		assertNotNull(ex2.getCause());
 
@@ -145,9 +166,7 @@ public class UserProfileTests {
 		IllegalArgumentException ex3 = assertThrows(IllegalArgumentException.class, () -> UserProfile.fromCard(badPeerString));
 		assertNotNull(ex3.getCause());
 
-		Card badPeerBytes = Card.builder(identity)
-				.addCredential("profile", "BosonProfile", "messagingHomePeer", new byte[8])
-				.build();
+		Card badPeerBytes = parseLegacyCborProfileCard(identity, Map.of("messagingHomePeer", new byte[8]));
 		IllegalArgumentException ex4 = assertThrows(IllegalArgumentException.class, () -> UserProfile.fromCard(badPeerBytes));
 		assertNotNull(ex4.getCause());
 

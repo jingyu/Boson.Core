@@ -29,9 +29,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,7 +46,6 @@ import io.bosonnetwork.Id;
 import io.bosonnetwork.InvalidSignatureException;
 import io.bosonnetwork.crypto.CryptoIdentity;
 import io.bosonnetwork.crypto.Signature;
-import io.bosonnetwork.json.internal.DateFormat;
 import io.bosonnetwork.utils.Hex;
 
 public class CredentialTests {
@@ -227,16 +229,12 @@ public class CredentialTests {
 	@Test
 	void invalidSignatureTest() {
 		var issuer = new CryptoIdentity();
-		var now = System.currentTimeMillis();
-		var data = new byte[128];
-		for (int i = 0; i < data.length; i++)
-			data[i] = (byte) i;
 
 		var cred = new CredentialBuilder(issuer)
 				.id("testCredential")
-				.type("Binary")
+				.type("Profile")
 				.claim("name", "John Doe")
-				.claim("data", data)
+				.claim("role", "member")
 				.build();
 
 		System.out.println(cred);
@@ -251,13 +249,11 @@ public class CredentialTests {
 		assertTrue(cred.isGenuine());
 		assertDoesNotThrow(cred::validate);
 
-		for (int i = 0; i < data.length; i++)
-			data[i] = (byte) (i + 1);
-
-		assertTrue(cred.selfIssued());
-		assertTrue(cred.isValid());
-		assertFalse(cred.isGenuine());
-		assertThrows(InvalidSignatureException.class, cred::validate);
+		var tampered = Credential.parse(cred.toString().replace("John Doe", "Jane Doe"));
+		assertTrue(tampered.selfIssued());
+		assertTrue(tampered.isValid());
+		assertFalse(tampered.isGenuine());
+		assertThrows(InvalidSignatureException.class, tampered::validate);
 	}
 
 	@Test
@@ -301,32 +297,50 @@ public class CredentialTests {
 	}
 
 	@Test
-	void typedClaimsNormalizeAndBinarySurvivesRoundTrip() throws Exception {
+	void canonicalJsonClaimsRoundTripAndUnsupportedTypesRejected() throws Exception {
 		var issuer = new CryptoIdentity();
-		var nodeId = Id.random();
-		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
-		var ip = InetAddress.getByName("198.51.100.7");
-		var raw = new byte[] {10, 20, 30, 40, 50};
+		Map<String, Object> nested = new LinkedHashMap<>();
+		nested.put("city", "Cafe\u0301");
+		nested.put("zip", 94107);
 
 		var cred = new CredentialBuilder(issuer)
 				.id("profile")
 				.type("BosonProfile")
-				.claim("homeNode", nodeId)
-				.claim("updatedAt", when)
-				.claim("ip", ip)
-				.claim("raw", raw)
+				.claim("cafe\u0301", "Cafe\u0301")
+				.claim("verified", true)
+				.claim("level", 42L)
+				.claim("roles", List.of("admin", "member"))
+				.claim("address", nested)
 				.build();
 
-		assertEquals(nodeId.toBase58String(), cred.getSubject().getClaim("homeNode"));
-		assertEquals(DateFormat.getDefault().format(when), cred.getSubject().getClaim("updatedAt"));
-		assertEquals(ip.getHostAddress(), cred.getSubject().getClaim("ip"));
-		assertArrayEquals(raw, cred.getSubject().getClaim("raw"));
+		assertEquals("Caf\u00e9", cred.getSubject().getClaim("caf\u00e9"));
+		assertEquals(Boolean.TRUE, cred.getSubject().getClaim("verified"));
+		assertEquals(42L, ((Number) cred.getSubject().getClaim("level")).longValue());
+		assertEquals(List.of("admin", "member"), cred.getSubject().getClaim("roles"));
 
 		var fromCbor = Credential.parse(cred.toBytes());
 		assertTrue(fromCbor.isGenuine());
-		assertArrayEquals(raw, fromCbor.getSubject().getClaim("raw"));
+		assertEquals(cred.toString(), fromCbor.toString());
 
 		var fromJson = Credential.parse(cred.toString());
 		assertTrue(fromJson.isGenuine());
+		assertEquals(cred.toString(), fromJson.toString());
+
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("score", 3.14d));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("score", 3.14f));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("score", new BigDecimal("3.14")));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("big", BigInteger.TEN));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("raw", new byte[] {1, 2, 3}));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("node", Id.random()));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("when", new Date()));
+		assertThrows(IllegalArgumentException.class, () -> new CredentialBuilder(issuer)
+				.id("profile").claim("ip", InetAddress.getByName("198.51.100.7")));
 	}
 }

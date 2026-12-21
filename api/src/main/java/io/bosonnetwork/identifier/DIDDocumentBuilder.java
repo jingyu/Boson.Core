@@ -393,8 +393,8 @@ public class DIDDocumentBuilder extends BosonIdentityObjectBuilder<DIDDocument> 
 			properties = Map.of();
 		} else {
 			// Reserved properties are not allowed
-			if (properties.keySet().stream().anyMatch(k -> k.equals("id") ||
-					k.equals("type") || k.equals("serviceEndpoint")))
+			if (properties.keySet().stream().anyMatch(k -> "id".equals(k) ||
+					"type".equals(k) || "serviceEndpoint".equals(k)))
 				throw new IllegalArgumentException("Service properties must not contain reserved keys: id, type, serviceEndpoint");
 
 			properties = normalize(properties);

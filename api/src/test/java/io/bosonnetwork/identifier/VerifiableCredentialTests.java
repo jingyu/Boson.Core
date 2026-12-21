@@ -343,16 +343,12 @@ public class VerifiableCredentialTests {
 	@Test
 	void invalidSignatureTest() {
 		var issuer = new CryptoIdentity();
-		var now = System.currentTimeMillis();
-		var data = new byte[128];
-		for (int i = 0; i < data.length; i++)
-			data[i] = (byte) i;
 
 		var vc = new VerifiableCredentialBuilder(issuer)
 				.id("testCredential")
-				.type("Binary")
+				.type("Profile")
 				.claim("name", "John Doe")
-				.claim("data", data)
+				.claim("role", "member")
 				.build();
 
 		System.out.println(vc);
@@ -367,13 +363,11 @@ public class VerifiableCredentialTests {
 		assertTrue(vc.isGenuine());
 		assertDoesNotThrow(vc::validate);
 
-		for (int i = 0; i < data.length; i++)
-			data[i] = (byte) (i + 1);
-
-		assertTrue(vc.selfIssued());
-		assertTrue(vc.isValid());
-		assertFalse(vc.isGenuine());
-		assertThrows(InvalidSignatureException.class, vc::validate);
+		var tampered = VerifiableCredential.parse(vc.toString().replace("John Doe", "Jane Doe"));
+		assertTrue(tampered.selfIssued());
+		assertTrue(tampered.isValid());
+		assertFalse(tampered.isGenuine());
+		assertThrows(InvalidSignatureException.class, tampered::validate);
 	}
 
 	@Test
@@ -442,27 +436,34 @@ public class VerifiableCredentialTests {
 	}
 
 	@Test
-	void typedClaimsNormalizeForW3cAndCompactRoundTrip() throws Exception {
+	void canonicalJsonClaimsRoundTripForW3cAndCompact() throws Exception {
 		var issuer = new CryptoIdentity();
-		var nodeId = Id.random();
-		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
-		var ip = InetAddress.getByName("198.51.100.88");
-		var raw = new byte[] {7, 8, 9, 10};
 
 		var vc = new VerifiableCredentialBuilder(issuer)
 				.id("profile")
 				.type("BosonProfile")
-				.claim("homeNode", nodeId)
-				.claim("when", when)
-				.claim("ip", ip)
-				.claim("raw", raw)
+				.claim("cafe\u0301", "Cafe\u0301")
+				.claim("verified", true)
+				.claim("score", 100)
+				.claim("tags", List.of("one", "two"))
 				.build();
 
 		assertTrue(vc.isGenuine());
-		assertEquals(nodeId.toBase58String(), vc.getSubject().getClaim("homeNode"));
+		assertEquals("Caf\u00e9", vc.getSubject().getClaim("caf\u00e9"));
 		assertTrue(VerifiableCredential.parse(vc.toString()).isGenuine());
 		assertTrue(VerifiableCredential.parse(vc.toBytes()).isGenuine());
 		assertTrue(Credential.parse(vc.toCredential().toBytes()).isGenuine());
 		assertTrue(Credential.parse(vc.toCredential().toString()).isGenuine());
+
+		assertThrows(IllegalArgumentException.class, () -> new VerifiableCredentialBuilder(issuer)
+				.id("profile").type("BosonProfile").claim("ratio", 0.5d));
+		assertThrows(IllegalArgumentException.class, () -> new VerifiableCredentialBuilder(issuer)
+				.id("profile").type("BosonProfile").claim("homeNode", Id.random()));
+		assertThrows(IllegalArgumentException.class, () -> new VerifiableCredentialBuilder(issuer)
+				.id("profile").type("BosonProfile").claim("when", new Date()));
+		assertThrows(IllegalArgumentException.class, () -> new VerifiableCredentialBuilder(issuer)
+				.id("profile").type("BosonProfile").claim("ip", InetAddress.getByName("198.51.100.88")));
+		assertThrows(IllegalArgumentException.class, () -> new VerifiableCredentialBuilder(issuer)
+				.id("profile").type("BosonProfile").claim("raw", new byte[] {7, 8, 9, 10}));
 	}
 }

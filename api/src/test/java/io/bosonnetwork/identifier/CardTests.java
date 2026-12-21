@@ -22,9 +22,12 @@
 
 package io.bosonnetwork.identifier;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,7 +37,6 @@ import io.bosonnetwork.Id;
 import io.bosonnetwork.InvalidSignatureException;
 import io.bosonnetwork.crypto.CryptoIdentity;
 import io.bosonnetwork.crypto.Signature;
-import io.bosonnetwork.json.internal.DateFormat;
 import io.bosonnetwork.utils.Hex;
 
 import org.junit.jupiter.api.Test;
@@ -202,12 +204,9 @@ public class CardTests {
 	@Test
 	void modifiedCardTest() {
 		var identity = new CryptoIdentity();
-		var avatar = new byte[128];
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) i;
 
 		var card = new CardBuilder(identity)
-				.addCredential("profile", "BosonProfile", "name", "John Doe", "avatar", avatar)
+				.addCredential("profile", "BosonProfile", "name", "John Doe", "avatar", "https://example.com/avatar.png")
 				.addService("test", "TestService", Id.random().toString())
 				.build();
 
@@ -218,11 +217,9 @@ public class CardTests {
 		System.out.println(card.toPrettyString());
 		System.out.println(Hex.encode(card.toBytes()));
 
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) (i + 1);
-
-		assertFalse(card.isGenuine());
-		assertThrows(InvalidSignatureException.class, card::validate);
+		var tampered = Card.parse(card.toString().replace("John Doe", "Jane Doe"));
+		assertFalse(tampered.isGenuine());
+		assertThrows(InvalidSignatureException.class, tampered::validate);
 	}
 
 	@Test
@@ -300,49 +297,106 @@ public class CardTests {
 	}
 
 	@Test
-	void typedClaimsAndServicePropertiesNormalizeForRoundTrip() throws Exception {
+	void canonicalJsonClaimsAndServicePropertiesRoundTrip() {
 		var identity = new CryptoIdentity();
-		var nodeId = Id.random();
-		var peerId = Id.random();
-		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
-		var ip = InetAddress.getByName("203.0.113.10");
-		var raw = new byte[] {1, 2, 3, 4, 5, 6, 7, 8};
+		var nfdKey = "cafe\u0301";
+		var nfcKey = "caf\u00e9";
+		var nfdVal = "Cafe\u0301";
+		var nfcVal = "Caf\u00e9";
+
+		Map<String, Object> nested = new LinkedHashMap<>();
+		nested.put("first", nfdVal);
+		nested.put("count", 42L);
+		nested.put("flags", List.of(true, false));
+		nested.put("tags", new Object[] {nfdVal, 7});
+
+		Map<String, Object> claims = new LinkedHashMap<>();
+		claims.put(nfdKey, nfdVal);
+		claims.put("active", true);
+		claims.put("byteVal", (byte) 1);
+		claims.put("shortVal", (short) 2);
+		claims.put("intVal", 3);
+		claims.put("longVal", 1_743_465_600_000L);
+		claims.put("nested", nested);
+
+		Map<String, Object> props = new LinkedHashMap<>();
+		props.put(nfdKey, nfdVal);
+		props.put("enabled", false);
+		props.put("priority", 10);
+		props.put("ports", List.of(80, 443));
+		props.put("meta", nested);
 
 		var card = new CardBuilder(identity)
-				.addCredential("profile", "BosonProfile", Map.of(
-						"homeNode", nodeId,
-						"updatedAt", when,
-						"ip", ip,
-						"nested", Map.of("peer", peerId, "dates", List.of(when)),
-						"raw", raw))
-				.addService("svc", "TestService", "https://example.com", Map.of(
-						"peerId", peerId,
-						"since", when,
-						"addr", ip,
-						"token", raw))
+				.addCredential("profile", "BosonProfile", claims)
+				.addService(nfdKey, "TestService", "https://example.com", props)
 				.build();
 
 		assertTrue(card.isGenuine());
 		var cred = card.getCredential("profile").orElseThrow();
-		assertEquals(nodeId.toBase58String(), cred.getSubject().getClaim("homeNode"));
-		assertEquals(DateFormat.getDefault().format(when), cred.getSubject().getClaim("updatedAt"));
-		assertEquals(ip.getHostAddress(), cred.getSubject().getClaim("ip"));
-		assertArrayEquals(raw, cred.getSubject().getClaim("raw"));
+		assertEquals(nfcVal, cred.getSubject().getClaim(nfcKey));
+		assertEquals(Boolean.TRUE, cred.getSubject().getClaim("active"));
+		assertEquals(1_743_465_600_000L, ((Number) cred.getSubject().getClaim("longVal")).longValue());
+		@SuppressWarnings("unchecked")
+		Map<String, Object> credNested = cred.getSubject().getClaim("nested");
+		assertEquals(List.of("first", "count", "flags", "tags"), List.copyOf(credNested.keySet()));
+		assertEquals(nfcVal, credNested.get("first"));
+		assertEquals(List.of(nfcVal, 7), credNested.get("tags"));
 
-		var svc = card.getService("svc").orElseThrow();
-		assertEquals(peerId.toBase58String(), svc.getProperty("peerId"));
-		assertEquals(DateFormat.getDefault().format(when), svc.getProperty("since"));
-		assertEquals(ip.getHostAddress(), svc.getProperty("addr"));
-		assertArrayEquals(raw, svc.getProperty("token"));
+		var svc = card.getService(nfcKey).orElseThrow();
+		assertEquals(nfcVal, svc.getProperty(nfcKey));
+		assertEquals(Boolean.FALSE, svc.getProperty("enabled"));
+		assertEquals(List.of(80, 443), svc.getProperty("ports"));
 
 		var fromCbor = Card.parse(card.toBytes());
 		assertTrue(fromCbor.isGenuine());
 		assertTrue(fromCbor.getCredential("profile").orElseThrow().isGenuine());
-		assertArrayEquals(raw, fromCbor.getCredential("profile").orElseThrow().getSubject().getClaim("raw"));
+		assertEquals(card.toString(), fromCbor.toString());
 
 		var fromJson = Card.parse(card.toString());
 		assertTrue(fromJson.isGenuine());
 		assertTrue(fromJson.getCredential("profile").orElseThrow().isGenuine());
+		assertEquals(card.toString(), fromJson.toString());
+	}
+
+	@Test
+	void unsupportedClaimAndServicePropertyTypesAreRejected() throws Exception {
+		var identity = new CryptoIdentity();
+		List<Object> rejectedValues = List.of(
+				1.5d,
+				1.5f,
+				new BigDecimal("1.5"),
+				BigInteger.valueOf(42),
+				new byte[] {1, 2, 3},
+				Id.random(),
+				new Date(),
+				InetAddress.getByName("203.0.113.10"),
+				new Object(),
+				List.of(1.5d),
+				Map.of("nested", new byte[] {1, 2}),
+				Map.of(123, "non-string-key"));
+
+		for (Object bad : rejectedValues) {
+			assertThrows(IllegalArgumentException.class, () -> new CardBuilder(identity)
+					.addCredential("profile", "BosonProfile", "bad", bad),
+					"Expected claim rejection for " + bad.getClass().getName());
+			assertThrows(IllegalArgumentException.class, () -> new CardBuilder(identity)
+					.addService("svc", "TestService", "https://example.com", "bad", bad),
+					"Expected service property rejection for " + bad.getClass().getName());
+		}
+
+		Map<String, Object> nullValueMap = new LinkedHashMap<>();
+		nullValueMap.put("k", null);
+		assertThrows(IllegalArgumentException.class, () -> new CardBuilder(identity)
+				.addCredential("profile", "BosonProfile", nullValueMap));
+		assertThrows(IllegalArgumentException.class, () -> new CardBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", nullValueMap));
+
+		Map<String, Object> nullKeyMap = new LinkedHashMap<>();
+		nullKeyMap.put(null, "v");
+		assertThrows(IllegalArgumentException.class, () -> new CardBuilder(identity)
+				.addCredential("profile", "BosonProfile", nullKeyMap));
+		assertThrows(IllegalArgumentException.class, () -> new CardBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", nullKeyMap));
 	}
 
 	@Test
@@ -356,8 +410,14 @@ public class CardTests {
 					Locale.forLanguageTag("ar-EG-u-nu-arab"),
 					Locale.forLanguageTag("th-TH-u-ca-buddhist"))) {
 				Locale.setDefault(nonWestern);
+				var cred = new CredentialBuilder(identity)
+						.id("profile")
+						.type("BosonProfile")
+						.validFrom(when)
+						.claim("name", "Alice")
+						.build();
 				var card = new CardBuilder(identity)
-						.addCredential("profile", "BosonProfile", Map.of("name", "Alice", "when", when))
+						.addCredential(cred)
 						.build();
 				assertTrue(card.isGenuine());
 				byte[] cbor = card.toBytes();
@@ -369,8 +429,14 @@ public class CardTests {
 				assertTrue(Card.parse(cbor).getCredential("profile").orElseThrow().isGenuine());
 				assertTrue(Card.parse(json).getCredential("profile").orElseThrow().isGenuine());
 
+				var usCred = new CredentialBuilder(identity)
+						.id("profile")
+						.type("BosonProfile")
+						.validFrom(when)
+						.claim("name", "Bob")
+						.build();
 				var usCard = new CardBuilder(identity)
-						.addCredential("profile", "BosonProfile", Map.of("name", "Bob", "when", when))
+						.addCredential(usCred)
 						.build();
 				byte[] usCbor = usCard.toBytes();
 				String usJson = usCard.toString();

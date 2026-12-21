@@ -237,7 +237,7 @@ public class CredentialBuilder extends BosonIdentityObjectBuilder<Credential> {
 			return this;
 
 		// Reserved claim key check
-		if (claims.keySet().stream().anyMatch(k -> k.equals("id")))
+		if (claims.keySet().stream().anyMatch("id"::equals))
 			throw new IllegalArgumentException("Credential claims must not contain reserved key: id");
 
 		// Normalize all keys and values before adding

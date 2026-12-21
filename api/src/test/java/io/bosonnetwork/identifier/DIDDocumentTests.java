@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetAddress;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -342,13 +343,10 @@ public class DIDDocumentTests {
 	@Test
 	void modifiedDocTest() {
 		var identity = new CryptoIdentity();
-		var avatar = new byte[128];
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) i;
 
 		var doc = new DIDDocumentBuilder(identity)
 				.addCredential("profile", "BosonProfile", List.of("https://example.com/credentials/profile/v1"),
-						"name", "Bob", "avatar", avatar)
+						"name", "Bob", "avatar", "https://example.com/avatar.png")
 				.addService("homeNode", "BosonHomeNode", Id.random().toString(), "sig", "F5r4bSbLamnvpDEiFgfuspszfMMMmQAhBdlhS1ZiliRdc4i-3aXZZ7mzYdkkpffpm3EsfwyDAcV_mwPiKf8cDA")
 				.build();
 
@@ -359,11 +357,9 @@ public class DIDDocumentTests {
 		System.out.println(doc.toPrettyString());
 		System.out.println(Hex.encode(doc.toBytes()));
 
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) (i + 1);
-
-		assertFalse(doc.isGenuine());
-		assertThrows(InvalidSignatureException.class, doc::validate);
+		var tampered = DIDDocument.parse(doc.toString().replace("\"Bob\"", "\"Alice\""));
+		assertFalse(tampered.isGenuine());
+		assertThrows(InvalidSignatureException.class, tampered::validate);
 	}
 
 	@Test
@@ -468,23 +464,37 @@ public class DIDDocumentTests {
 	}
 
 	@Test
-	void typedServicePropertiesNormalizeForRoundTrip() throws Exception {
+	void canonicalJsonServicePropertiesRoundTripAndUnsupportedTypesRejected() throws Exception {
 		var identity = new CryptoIdentity();
-		var peerId = Id.random();
-		var when = new Date((System.currentTimeMillis() / 1000) * 1000);
-		var ip = InetAddress.getByName("192.0.2.42");
+		Map<String, Object> props = new LinkedHashMap<>();
+		props.put("cafe\u0301", "Cafe\u0301");
+		props.put("enabled", true);
+		props.put("priority", 5);
+		props.put("accept", List.of("didcomm/v2"));
 
 		var doc = new DIDDocumentBuilder(identity)
-				.addService("svc", "TestService", "https://example.com", Map.of(
-						"peerId", peerId,
-						"when", when,
-						"addr", ip))
+				.addService("svc", "TestService", "https://example.com", props)
 				.build();
 
 		assertTrue(doc.isGenuine());
+		var svc = doc.getService("svc").orElseThrow();
+		assertEquals("Caf\u00e9", svc.getProperty("caf\u00e9"));
+		assertEquals(Boolean.TRUE, svc.getProperty("enabled"));
+		assertEquals(List.of("didcomm/v2"), svc.getProperty("accept"));
 		assertTrue(DIDDocument.parse(doc.toString()).isGenuine());
 		assertTrue(DIDDocument.parse(doc.toBytes()).isGenuine());
 		assertTrue(Card.parse(doc.toCard().toBytes()).isGenuine());
 		assertTrue(Card.parse(doc.toCard().toString()).isGenuine());
+
+		assertThrows(IllegalArgumentException.class, () -> new DIDDocumentBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", "weight", 1.25d));
+		assertThrows(IllegalArgumentException.class, () -> new DIDDocumentBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", "peerId", Id.random()));
+		assertThrows(IllegalArgumentException.class, () -> new DIDDocumentBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", "when", new Date()));
+		assertThrows(IllegalArgumentException.class, () -> new DIDDocumentBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", "addr", InetAddress.getByName("192.0.2.42")));
+		assertThrows(IllegalArgumentException.class, () -> new DIDDocumentBuilder(identity)
+				.addService("svc", "TestService", "https://example.com", "raw", new byte[] {1, 2}));
 	}
 }

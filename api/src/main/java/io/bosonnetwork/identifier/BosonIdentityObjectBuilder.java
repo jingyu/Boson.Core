@@ -24,7 +24,6 @@ package io.bosonnetwork.identifier;
 
 import static java.text.Normalizer.Form.NFC;
 
-import java.net.InetAddress;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -38,7 +37,6 @@ import java.util.TimeZone;
 
 import io.bosonnetwork.Id;
 import io.bosonnetwork.Identity;
-import io.bosonnetwork.json.internal.DateFormat;
 
 /**
  * Base class for all Boson identity object builders.
@@ -104,49 +102,67 @@ public abstract class BosonIdentityObjectBuilder<T> {
 	}
 
 	/**
-	 * Recursively normalizes a map of string keys to claim or property values.
+	 * Validates and recursively normalizes a map of string keys to claim or property values.
 	 *
-	 * @param map the map to normalize
-	 * @return a new map with NFC-normalized keys and normalized values
+	 * @param map the map to validate and normalize
+	 * @return a new {@link LinkedHashMap} with NFC-normalized keys and normalized values
+	 * @throws IllegalArgumentException if any key is null or any value has an unsupported type
 	 */
 	protected Map<String, Object> normalize(Map<String, Object> map) {
 		Map<String, Object> normalized = new LinkedHashMap<>(map.size());
-		for (Map.Entry<String, Object> entry : map.entrySet())
-			normalized.put(normalize(entry.getKey()), normalize(entry.getValue()));
+		for (Map.Entry<String, Object> entry : map.entrySet()) {
+			String key = entry.getKey();
+			if (key == null)
+				throw new IllegalArgumentException("Claim/property key must not be null");
+
+			normalized.put(normalize(key), normalize(entry.getValue()));
+		}
 
 		return normalized;
 	}
 
 	/**
-	 * Recursively normalizes a claim or service-property value.
+	 * Validates and recursively normalizes a claim or service-property value.
 	 * <p>
-	 * Normalizes {@link String} values using NFC form, converts untyped Boson/Java
-	 * values ({@link Id}, {@link Date}, {@link InetAddress}) into their canonical
-	 * text representations so JSON signing and CBOR transport stay consistent across
-	 * round-trips, and recursively normalizes {@link Map}, {@link List}, and
-	 * {@code Object[]} containers. Raw {@code byte[]} values are preserved as-is
-	 * (binary in CBOR, URL-safe Base64 without padding in JSON).
+	 * Only explicit, non-null, cross-language-canonical JSON value types are accepted:
+	 * <ul>
+	 *   <li>{@link String} (normalized to Unicode NFC)</li>
+	 *   <li>{@link Boolean}</li>
+	 *   <li>64-bit signed integers ({@link Byte}, {@link Short}, {@link Integer}, {@link Long})</li>
+	 *   <li>{@link List} and {@code Object[]} (recursively normalized into a {@link List})</li>
+	 *   <li>{@link Map} with non-null {@link String} keys (recursively normalized into a
+	 *       {@link LinkedHashMap} with NFC-normalized keys to preserve entry order)</li>
+	 * </ul>
+	 * Floating-point numbers, arbitrary-precision numbers, binary {@code byte[]}, {@code null}, and
+	 * domain objects (such as {@link Id}, {@link Date}, or {@link java.net.InetAddress}) are rejected
+	 * so that UTF-8 JSON signing and CBOR transport remain deterministic across implementations
+	 * without hidden type conversions. Callers should format those values explicitly as strings.
 	 *
-	 * @param value the value to normalize
+	 * @param value the value to validate and normalize
 	 * @return the normalized value
+	 * @throws IllegalArgumentException if {@code value} (or any nested key or element) is null or has an unsupported type
 	 */
 	protected Object normalize(Object value) {
+		if (value == null)
+			throw new IllegalArgumentException("Claim/property value must not be null");
+
 		if (value instanceof String s)
 			return Normalizer.normalize(s, NFC);
 
-		if (value instanceof Id id)
-			return id.toBase58String();
-
-		if (value instanceof Date date)
-			return DateFormat.getDefault().format(date);
-
-		if (value instanceof InetAddress addr)
-			return addr.getHostAddress();
+		if (value instanceof Boolean || value instanceof Byte || value instanceof Short
+				|| value instanceof Integer || value instanceof Long)
+			return value;
 
 		if (value instanceof Map<?, ?> rawMap) {
-			Map<Object, Object> map = new LinkedHashMap<>(rawMap.size());
-			for (Map.Entry<?, ?> entry : rawMap.entrySet())
-				map.put(normalize(entry.getKey()), normalize(entry.getValue()));
+			Map<String, Object> map = new LinkedHashMap<>(rawMap.size());
+			for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+				Object rawKey = entry.getKey();
+				if (!(rawKey instanceof String key))
+					throw new IllegalArgumentException("Claim/property object keys must be strings, got: "
+							+ (rawKey == null ? "null" : rawKey.getClass().getName()));
+
+				map.put(normalize(key), normalize(entry.getValue()));
+			}
 
 			return map;
 		}
@@ -160,14 +176,15 @@ public abstract class BosonIdentityObjectBuilder<T> {
 		}
 
 		if (value instanceof Object[] rawArray) {
-			Object[] array = new Object[rawArray.length];
-			for (int i = 0; i < array.length; i++)
-				array[i] = normalize(rawArray[i]);
+			List<Object> list = new ArrayList<>(rawArray.length);
+			for (Object o : rawArray)
+				list.add(normalize(o));
 
-			return array;
+			return list;
 		}
 
-		return value;
+		throw new IllegalArgumentException("Unsupported claim/property value type: " + value.getClass().getName()
+				+ " (allowed: String, Boolean, Byte/Short/Integer/Long, List, Map<String, Object>)");
 	}
 
 	/**

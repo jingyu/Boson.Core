@@ -253,7 +253,7 @@ public class VerifiableCredentialBuilder extends BosonIdentityObjectBuilder<Veri
 			return this;
 
 		// Ensure no claim is named "id"
-		if (claims.keySet().stream().anyMatch(k -> k.equals("id")))
+		if (claims.keySet().stream().anyMatch("id"::equals))
 			throw new IllegalArgumentException("Claims cannot contain 'id'");
 
 		this.claims.putAll(normalize(claims));

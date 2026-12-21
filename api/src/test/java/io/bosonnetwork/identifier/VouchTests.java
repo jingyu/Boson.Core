@@ -138,12 +138,9 @@ public class VouchTests {
 	@Test
 	void modifiedVouchTest() {
 		var identity = new CryptoIdentity();
-		var avatar = new byte[128];
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) i;
 
 		var vouch = new VouchBuilder(identity)
-				.addCredential("profile", "BosonProfile", "name", "John Doe", "avatar", avatar)
+				.addCredential("profile", "BosonProfile", "name", "John Doe", "avatar", "https://example.com/avatar.png")
 				.build();
 
 		assertTrue(vouch.isGenuine());
@@ -153,11 +150,9 @@ public class VouchTests {
 		System.out.println(vouch.toPrettyString());
 		System.out.println(Hex.encode(vouch.toBytes()));
 
-		for (int i = 0; i < avatar.length; i++)
-			avatar[i] = (byte) (i + 1);
-
-		assertFalse(vouch.isGenuine());
-		assertThrows(InvalidSignatureException.class, vouch::validate);
+		var tampered = Vouch.parse(vouch.toString().replace("John Doe", "Jane Doe"));
+		assertFalse(tampered.isGenuine());
+		assertThrows(InvalidSignatureException.class, tampered::validate);
 	}
 
 	@Test
