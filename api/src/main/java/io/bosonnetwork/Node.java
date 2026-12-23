@@ -101,17 +101,14 @@ public interface Node extends Identity {
 
 	/**
 	 * Adds a listener to monitor connection status changes.
+	 * <p>
+	 * Close the returned {@link ListenerRegistration} to remove only that registration. Closing
+	 * is idempotent and stops future dispatches, though a callback already executing may finish.
 	 *
 	 * @param listener the {@link ConnectionStatusListener} to add
+	 * @return a {@link ListenerRegistration} that removes this listener when closed
 	 */
-	void addConnectionStatusListener(ConnectionStatusListener listener);
-
-	/**
-	 * Removes a previously registered connection status listener.
-	 *
-	 * @param listener the listener to remove
-	 */
-	void removeConnectionStatusListener(ConnectionStatusListener listener);
+	ListenerRegistration addConnectionStatusListener(ConnectionStatusListener listener);
 
 	/**
 	 * Starts the node.

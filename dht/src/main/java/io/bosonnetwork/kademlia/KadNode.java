@@ -58,6 +58,7 @@ import io.bosonnetwork.ConnectionStatus;
 import io.bosonnetwork.ConnectionStatusListener;
 import io.bosonnetwork.CryptoContext;
 import io.bosonnetwork.Id;
+import io.bosonnetwork.ListenerRegistration;
 import io.bosonnetwork.LookupOption;
 import io.bosonnetwork.Node;
 import io.bosonnetwork.NodeConfiguration;
@@ -424,15 +425,9 @@ public class KadNode extends BosonVerticle implements Node {
 	}
 
 	@Override
-	public void addConnectionStatusListener(ConnectionStatusListener listener) {
+	public ListenerRegistration addConnectionStatusListener(ConnectionStatusListener listener) {
 		Objects.requireNonNull(listener, "listener cannot be null");
-		connectionStatusListener.add(listener);
-	}
-
-	@Override
-	public void removeConnectionStatusListener(ConnectionStatusListener listener) {
-		Objects.requireNonNull(listener, "listener cannot be null");
-		connectionStatusListener.remove(listener);
+		return connectionStatusListener.add(listener);
 	}
 
 	@Override
@@ -1511,23 +1506,38 @@ public class KadNode extends BosonVerticle implements Node {
 	 * something that can never meaningfully be serialized.
 	 * </p>
 	 */
-	private static class ListenerProxy implements DHTConnectionStatusListener {
-		private final CopyOnWriteArrayList<ConnectionStatusListener> listeners = new CopyOnWriteArrayList<>();
+	static class ListenerProxy implements DHTConnectionStatusListener {
+		private final CopyOnWriteArrayList<Registration> listeners = new CopyOnWriteArrayList<>();
 
 		// Written on the KadNode context but read from the DHT verticles' own event-loop threads.
 		private volatile @Nullable Context context;
 		private volatile ConnectionStatus status4 = ConnectionStatus.Disconnected;
 		private volatile ConnectionStatus status6 = ConnectionStatus.Disconnected;
 
-		void add(ConnectionStatusListener listener) {
-			listeners.add(listener);
+		ListenerRegistration add(ConnectionStatusListener listener) {
+			Registration registration = new Registration(listener);
+			listeners.add(registration);
+			return registration;
 		}
 
-		void remove(ConnectionStatusListener listener) {
-			listeners.remove(listener);
+		// Object identity keeps repeated registrations of the same listener independent.
+		private final class Registration implements ListenerRegistration {
+			private volatile @Nullable ConnectionStatusListener listener;
+
+			private Registration(ConnectionStatusListener listener) {
+				this.listener = listener;
+			}
+
+			@Override
+			public void close() {
+				if (listener != null) {
+					listener = null;
+					listeners.remove(this);
+				}
+			}
 		}
 
-		private void setContext(@Nullable Context context) {
+		void setContext(@Nullable Context context) {
 			this.context = context;
 		}
 
@@ -1574,16 +1584,21 @@ public class KadNode extends BosonVerticle implements Node {
 			if (current == previous)
 				return;
 
-			for (ConnectionStatusListener listener : listeners) {
+			for (Registration registration : listeners) {
+				if (registration.listener == null)
+					continue;
 				runOnContext(v -> {
+					ConnectionStatusListener target = registration.listener;
+					if (target == null)
+						return;
 					try {
 						switch (current) {
-							case Connecting -> listener.connecting();
-							case Connected -> listener.connected();
-							case Disconnected -> listener.disconnected();
+							case Connecting -> target.connecting();
+							case Connected -> target.connected();
+							case Disconnected -> target.disconnected();
 						}
 					} catch (Exception e) {
-						log.error("Error dispatching {} to listener: {}", current, listener, e);
+						log.error("Error dispatching {} to listener: {}", current, target, e);
 					}
 				});
 			}

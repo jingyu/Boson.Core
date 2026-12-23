@@ -36,6 +36,7 @@ import io.bosonnetwork.ConnectionStatusListener;
 import io.bosonnetwork.CryptoContext;
 import io.bosonnetwork.Id;
 import io.bosonnetwork.Identity;
+import io.bosonnetwork.ListenerRegistration;
 import io.bosonnetwork.LookupOption;
 import io.bosonnetwork.Node;
 import io.bosonnetwork.NodeInfo;
@@ -115,11 +116,8 @@ public class InMemoryNode implements Node {
 	}
 
 	@Override
-	public void addConnectionStatusListener(ConnectionStatusListener listener) {
-	}
-
-	@Override
-	public void removeConnectionStatusListener(ConnectionStatusListener listener) {
+	public ListenerRegistration addConnectionStatusListener(ConnectionStatusListener listener) {
+		return ListenerRegistration.NOOP;
 	}
 
 	@Override
